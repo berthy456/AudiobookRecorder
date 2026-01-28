@@ -1,0 +1,79 @@
+package com.lali.audiobookrecorder.data.audio.voice
+
+import com.lali.audiobookrecorder.data.audio.voice.preprocessor.MFCCExtractor
+import com.lali.audiobookrecorder.domain.model.VoiceTemplate
+import timber.log.Timber
+import java.util.*
+
+class TemplateManager(
+    private val mfccExtractor: MFCCExtractor = MFCCExtractor()
+) {
+
+    private val templates = mutableMapOf<String, VoiceTemplate>()
+
+    fun addTemplate(template: VoiceTemplate) {
+        templates[template.id] = template
+        Timber.i("Template added: ${template.keyword} (${template.id})")
+    }
+
+    fun removeTemplate(id: String) {
+        templates.remove(id)
+    }
+
+    fun getTemplate(keyword: String): VoiceTemplate? {
+        return templates.values.find { it.keyword == keyword }
+    }
+
+    fun createTemplate(
+        keyword: String,
+        userId: String,
+        audioData: ByteArray,
+        sampleRate: Int
+    ): VoiceTemplate {
+        // Pré-traiter l'audio et extraire features
+        val preprocessor = com.lali.audiobookrecorder.data.audio.voice.preprocessor.AudioPreprocessor()
+        val processedAudio = preprocessor.preprocessForKeywordDetection(
+            audioData,
+            sampleRate
+        )
+
+        // Extraire MFCCs
+        val mfccFeatures = mfccExtractor.extractMFCC(processedAudio)
+
+        // Calculer durée
+        val durationMs = (audioData.size / (sampleRate * 2)).toInt() // PCM 16-bit mono
+
+        return VoiceTemplate(
+            id = UUID.randomUUID().toString(),
+            keyword = keyword,
+            userId = userId,
+            audioData = audioData,
+            sampleRate = sampleRate,
+            durationMs = durationMs,
+            mfccFeatures = mfccFeatures,
+            createdAt = System.currentTimeMillis()
+        )
+    }
+
+    fun validateTemplateQuality(template: VoiceTemplate): Boolean {
+        // Vérifier que le template est de bonne qualité
+        return template.durationMs in 300..2000 && // 0.3 à 2 secondes
+               template.mfccFeatures.isNotEmpty() &&
+               hasEnoughEnergy(template.audioData)
+    }
+
+    private fun hasEnoughEnergy(audioData: ByteArray): Boolean {
+        // Convertir en float pour calcul d'énergie
+        val buffer = java.nio.ByteBuffer.wrap(audioData)
+        buffer.order(java.nio.ByteOrder.LITTLE_ENDIAN)
+
+        var energy = 0f
+        while (buffer.hasRemaining()) {
+            val sample = buffer.short.toFloat() / Short.MAX_VALUE
+            energy += sample * sample
+        }
+
+        val avgEnergy = energy / (audioData.size / 2)
+        return avgEnergy > 0.01f // Seuil minimal d'énergie
+    }
+}
